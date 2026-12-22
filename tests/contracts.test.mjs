@@ -48,14 +48,28 @@ test("classifies gateway models into transcription and chat translation", async 
       { id: "gpt-live-transcribe", capabilities: ["audio", "transcription"] },
       { id: "gpt-4o-mini", kind: "chat" },
       { id: "text-embedding-3-small", kind: "embedding" },
+      { id: "image-generation-model", type: "image" },
+      { id: "bge-reranker-v2", category: "rerank" },
+      { id: "multimodal-chat", kind: "chat", capabilities: ["text", "image"] },
       "plain-chat-model",
     ] }), { headers: { "content-type": "application/json" } });
   };
   try {
     const result = await listModels(mergeConfig({ gatewayUrl: "http://gateway.test" }));
+    assert.deepEqual(Object.keys(result).sort(), ["chat", "chatText", "models", "text", "transcription", "translation"]);
+    assert.deepEqual(result.models.map((model) => model.id), [
+      "gpt-live-transcribe",
+      "gpt-4o-mini",
+      "multimodal-chat",
+      "plain-chat-model",
+    ]);
+    for (const excluded of ["text-embedding-3-small", "image-generation-model", "bge-reranker-v2"]) {
+      assert.equal(result.models.some((model) => model.id === excluded), false);
+      assert.equal(result.translation.some((model) => model.id === excluded), false);
+    }
     assert.deepEqual(result.transcription.map((model) => model.id), ["gpt-live-transcribe"]);
-    assert.deepEqual(result.translation.map((model) => model.id), ["gpt-4o-mini", "plain-chat-model"]);
-    assert.deepEqual(result.chat.map((model) => model.id), ["gpt-4o-mini", "plain-chat-model"]);
+    assert.deepEqual(result.translation.map((model) => model.id), ["gpt-4o-mini", "multimodal-chat", "plain-chat-model"]);
+    assert.deepEqual(result.chat.map((model) => model.id), ["gpt-4o-mini", "multimodal-chat", "plain-chat-model"]);
   } finally {
     globalThis.fetch = originalFetch;
   }

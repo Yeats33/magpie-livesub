@@ -37,13 +37,24 @@ export function resolveGuiAsset(pathname) {
   };
 }
 
-function guiResponse(pathname) {
+function guiResponse(pathname, request) {
   const asset = resolveGuiAsset(pathname);
   if (!asset || typeof Bun === 'undefined' || typeof Bun.file !== 'function') return null;
+  const serviceOrigin = new URL(request.url).origin;
+  const websocketOrigin = serviceOrigin.replace(/^http/, 'ws');
   return new Response(Bun.file(asset.url), {
     headers: {
       'Content-Type': asset.contentType,
-      'Cache-Control': 'no-store'
+      'Cache-Control': 'no-store',
+      'Content-Security-Policy': [
+        "default-src 'none'",
+        `script-src ${serviceOrigin}`,
+        `style-src ${serviceOrigin} 'unsafe-inline'`,
+        `connect-src ${serviceOrigin} ${websocketOrigin}`,
+        `img-src ${serviceOrigin} data:`,
+        `font-src ${serviceOrigin}`,
+        "base-uri 'none'"
+      ].join('; ')
     }
   });
 }
@@ -85,6 +96,8 @@ export function createService(initialOptions = {}) {
   let realtime = null;
   let active = false;
   let stopping = false;
+  let stoppingPromise = null;
+  let sessionGeneration = 0;
   let sequence = 0;
   const websocketClients = new Set();
   const sseClients = new Set();
@@ -154,7 +167,8 @@ export function createService(initialOptions = {}) {
     void translate(source);
   }
 
-  function onRealtimeMessage(raw) {
+  function onRealtimeMessage(raw, generation) {
+    if (generation !== sessionGeneration) return;
     let message;
     try { message = JSON.parse(decodeWebSocketData(raw)); } catch {
       status('realtime gateway sent invalid JSON', 'error');
@@ -167,7 +181,7 @@ export function createService(initialOptions = {}) {
     if (type === 'session.created' || type === 'session.updated') status('realtime transcription connected');
   }
 
-  function connectRealtime() {
+  function connectRealtime(generation) {
     return new Promise((resolve, reject) => {
       const url = gatewayRealtimeUrl(config, config.realtimeModel || config.transcriptionModel);
       let settled = false;
@@ -192,6 +206,10 @@ export function createService(initialOptions = {}) {
         }
       }, config.requestTimeoutMs);
       socket.addEventListener('open', () => {
+        if (generation !== sessionGeneration || stopping) {
+          try { socket.close(1000, 'stale session'); } catch {}
+          return;
+        }
         if (!settled) {
           settled = true;
           clearTimeout(timer);
@@ -206,30 +224,38 @@ export function createService(initialOptions = {}) {
           resolve();
         }
       });
-      socket.addEventListener('message', (message) => onRealtimeMessage(message.data));
+      socket.addEventListener('message', (message) => onRealtimeMessage(message.data, generation));
       socket.addEventListener('error', () => {
         if (!settled) {
           settled = true;
           clearTimeout(timer);
           reject(new Error('realtime gateway connection failed'));
-        } else if (active) status('realtime gateway connection failed', 'error');
+        } else if (active && generation === sessionGeneration) status('realtime gateway connection failed', 'error');
       });
       socket.addEventListener('close', () => {
-        if (active && !stopping) status('realtime gateway disconnected', 'error');
+        clearTimeout(timer);
+        if (!settled) {
+          settled = true;
+          reject(new Error('realtime gateway closed before connection completed'));
+        }
+        if (active && !stopping && generation === sessionGeneration) status('realtime gateway disconnected', 'error');
       });
     });
   }
 
   async function startSession(overrides = {}) {
+    if (stoppingPromise) await stoppingPromise;
     if (active) throw new Error('a capture session is already running');
     const sessionOverrides = { ...overrides };
     config = mergeConfig(config, sessionOverrides);
+    const generation = ++sessionGeneration;
     stopping = false;
     active = true;
     publish(event('status', { level: 'info', message: 'starting capture' }));
     try {
       helper = startHelper(config, {
         audio(audio) {
+          if (generation !== sessionGeneration) return;
           if (!sendRealtime({ type: 'input_audio_buffer.append', audio })) {
             status('audio received before realtime connection was ready', 'error');
           }
@@ -241,7 +267,7 @@ export function createService(initialOptions = {}) {
           status(message, 'error');
         },
         exit(code) {
-          if (active && !stopping) {
+          if (generation === sessionGeneration && active && !stopping) {
             status(`native helper exited (${code ?? 'unknown'})`, 'error');
             void stopSession();
           }
@@ -253,7 +279,8 @@ export function createService(initialOptions = {}) {
       throw error;
     }
     try {
-      await connectRealtime();
+      await connectRealtime(generation);
+      if (generation !== sessionGeneration || !active) throw new Error('capture session was stopped during startup');
       await helper?.send({
         command: 'start',
         sampleRate: 24000,
@@ -270,22 +297,30 @@ export function createService(initialOptions = {}) {
   }
 
   async function stopSession() {
-    if (!active && !helper && !realtime) return;
+    if (stoppingPromise) return stoppingPromise;
+    if (!active && !helper && !realtime && !translationTasks.size) return;
     stopping = true;
     active = false;
-    if (realtime) {
-      try { realtime.close(1000, 'stopped'); } catch {}
-      realtime = null;
-    }
-    if (helper) {
-      const current = helper;
-      helper = null;
-      await current.stop(config.helperStopTimeoutMs);
-    }
-    for (const controller of translationControllers) controller.abort();
-    await Promise.allSettled([...translationTasks]);
-    stopping = false;
-    publish(event('status', { level: 'info', message: 'capture stopped' }));
+    sessionGeneration += 1;
+    const currentRealtime = realtime;
+    const currentHelper = helper;
+    realtime = null;
+    helper = null;
+    const operation = (async () => {
+      if (currentRealtime) {
+        try { currentRealtime.close(1000, 'stopped'); } catch {}
+      }
+      if (currentHelper) await currentHelper.stop(config.helperStopTimeoutMs);
+      for (const controller of translationControllers) controller.abort();
+      await Promise.allSettled([...translationTasks]);
+      publish(event('status', { level: 'info', message: 'capture stopped' }));
+    })();
+    const wrapped = operation.finally(() => {
+      if (stoppingPromise === wrapped) stoppingPromise = null;
+      stopping = false;
+    });
+    stoppingPromise = wrapped;
+    return wrapped;
   }
 
   async function handle(request, requestServer) {
@@ -307,7 +342,7 @@ export function createService(initialOptions = {}) {
     }
     if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers: { ...JSON_HEADERS, Allow: 'GET, POST, PUT, OPTIONS' } });
     if (request.method === 'GET') {
-      const page = guiResponse(url.pathname);
+      const page = guiResponse(url.pathname, request);
       if (page) return page;
     }
     if (url.pathname === '/health' && request.method === 'GET') {

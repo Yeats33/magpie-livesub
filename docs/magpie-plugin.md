@@ -31,7 +31,7 @@ magpie plugin add github:Yeats33/magpie-livesub
 固定已验收版本时使用仓库/tag 格式。
 
 ```bash
-magpie plugin add github:Yeats33/magpie-livesub#livesub-v4.1-20261222
+magpie plugin add github:Yeats33/magpie-livesub#livesub-v4.2-20261222
 ```
 
 插件宿主需要环境变量覆盖时，再确认运行位置是本机 Magpie 的插件目录，并把网关目录显式传给进程，避免从错误的工作目录读取配置。
@@ -46,9 +46,9 @@ bun install
 ./native/build.sh
 ```
 
-`MAGPIE_GATEWAY_DIR` 必须是本机路径。安装前请检查它没有指向 SSH 挂载、Netcup 主机或生产环境共享目录。`bun install` 只安装本地开发所需依赖，不会下载 ASR 或翻译模型。
+`MAGPIE_GATEWAY_DIR` 必须是本机路径。安装前请检查它没有指向 SSH 挂载、Netcup 主机或生产环境共享目录。`bun install` 只安装本地开发所需依赖，不会下载 ASR 或翻译模型。GitHub 包不会携带预编译的 Swift helper。因为 helper 链接 ScreenCaptureKit 和 AppKit，必须在目标 Mac 上执行 `./native/build.sh`。
 
-Magpie 读取 `index.mjs` 的 `server` 入口，并在 `127.0.0.1:37841` 启动 Bun 服务。`gui/entry.html` 是 Magpie bootstrap，负责跳转到服务的 `/ui`。服务同时提供 `/`、`/ui`、`/entry.html`、`/gui/entry.html` 以及对应的静态资源，避免 Magpie 页面沙盒直接加载不存在的本地 API 路径。插件默认访问 `http://127.0.0.1:3425` 的本机 Magpie 网关。打开 Magpie 配置页后选择音频来源、源语言、目标语言、远程 ASR 和 chat translation 模型。不要使用 `--host 0.0.0.0`，也不要从生产网关反向代理到这个本机服务。
+Magpie 读取 `index.mjs` 的 `server` 入口，并在 `127.0.0.1:37841` 启动 Bun 服务。`gui/entry.html` 是 Magpie bootstrap，负责跳转到服务的 `/ui`。服务同时提供 `/`、`/ui`、`/entry.html`、`/gui/entry.html` 以及对应的静态资源，页面响应允许 Magpie iframe 宿主加载，并使用同一回环 origin 访问 API 和 WebSocket。配置页还提供复制本地链接和在浏览器打开按钮。插件默认访问 `http://127.0.0.1:3425` 的本机 Magpie 网关。打开 Magpie 配置页后选择音频来源、源语言、目标语言、远程 ASR 和 chat translation 模型。不要使用 `--host 0.0.0.0`，也不要从生产网关反向代理到这个本机服务。
 
 ## 构建 Swift helper
 
@@ -95,6 +95,8 @@ Magpie 读取 `index.mjs` 的 `server` 入口，并在 `127.0.0.1:37841` 启动 
 
 上游 runtime 仍保留 Qwen、Cohere、OpenAI Realtime、Gemini、DeepSeek、Claude、本地翻译和无翻译选项。它们的归属和许可沿用上游项目，Magpie 插件首版只规定上述远程组合。
 
+服务端会先把网关模型目录分成两组再返回给页面。转写组只保留 transcription、audio、speech、ASR、realtime 或 Whisper 特征的模型。翻译组只保留 chat/text 模型。embedding、image、rerank、moderation 等模型不会进入页面下拉框。这避免把完整的 `/v1/models?kind=all` 响应直接交给浏览器，也让没有可用 ASR 或 chat 模型时页面明确显示缺失组。
+
 ## 隐私
 
 系统音频会离开本机并发送给你选择的远程 ASR 服务。ASR 文本随后会发送给选择的远程 chat translation 服务。请按这些服务各自的保留、训练和区域策略评估内容是否适合使用。插件默认不把音频上传到本仓库，也不把 API key 发送给浏览器页面。
@@ -104,6 +106,7 @@ Magpie 读取 `index.mjs` 的 `server` 入口，并在 `127.0.0.1:37841` 启动 
 ## 已知限制
 
 - Swift helper 已包含在 `native/`，但只能在 macOS 13 或更新版本编译，Linux CI 无法链接 AppKit 或 ScreenCaptureKit。
+- GitHub 包不附带预编译 helper，因为 helper 依赖 macOS 系统框架。要在目标 Mac 上先执行 `./native/build.sh`，再进行真实采集。
 - 当前网关实时翻译 endpoint 未假定可用，首版路线是实时 ASR 加 chat translation。
 - 实时启动依赖本机网关实际提供兼容的 WebSocket realtime 模型。分段上传接口不能直接接替流式音频会话。
 - 远程 ASR 和翻译的延迟、可用区域、限流和费用由网关配置的服务决定。
@@ -116,7 +119,7 @@ Magpie 读取 `index.mjs` 的 `server` 入口，并在 `127.0.0.1:37841` 启动 
 更新时固定到已审阅的 tag 或 commit。
 
 ```bash
-magpie plugin add github:Yeats33/magpie-livesub#livesub-v4.1-20261222
+magpie plugin add github:Yeats33/magpie-livesub#livesub-v4.2-20261222
 ```
 
 回滚时停止插件，移除当前 GitHub 安装，再使用 `github:owner/repo#tag-or-commit` 安装上一个已知可用的 tag 或 commit，最后重载 Magpie。

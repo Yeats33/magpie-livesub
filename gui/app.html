@@ -27,6 +27,21 @@
           <span>Native helper owns the caption overlay and audio access. This page does not request system permissions again.</span></p>
       </section>
 
+      <section class="card local-service-card" aria-labelledby="local-service-title">
+        <div class="section-heading compact">
+          <div>
+            <h2 id="local-service-title">本地字幕页面 <span>Local caption page</span></h2>
+            <p>需要在浏览器中查看本机服务时使用此链接。</p>
+          </div>
+        </div>
+        <div class="local-link-row">
+          <code id="local-link">正在读取本地链接… · Resolving local link…</code>
+          <button id="copy-local-link" class="button secondary" type="button">复制链接 <small>Copy</small></button>
+          <button id="open-local-link" class="button secondary" type="button">在浏览器打开 <small>Open</small></button>
+        </div>
+        <p id="local-link-help" class="field-help" aria-live="polite"></p>
+      </section>
+
       <section class="card settings-card" aria-labelledby="settings-title">
         <div class="section-heading">
           <div>
@@ -71,8 +86,7 @@
             <label class="field">
               <span>转写模型 <small>Transcription model</small></span>
               <select id="transcription-model" name="transcriptionModel">
-                <option value="gpt-live-transcribe">gpt-live-transcribe</option>
-                <option value="gpt-realtime-whisper">gpt-realtime-whisper</option>
+                <option value="">加载模型目录… · Loading models…</option>
               </select>
             </label>
             <label class="field">
@@ -104,16 +118,7 @@
             <span id="audio-text">无音频输入 · No audio input</span>
           </div>
         </div>
-        <div class="monitor-grid">
-          <article class="caption-panel source-panel">
-            <div class="panel-label"><span>源文</span><small>Source</small></div>
-            <p id="source-text" class="caption-text empty">等待开始… · Waiting to start…</p>
-          </article>
-          <article class="caption-panel translation-panel">
-            <div class="panel-label"><span>译文</span><small>Translation</small></div>
-            <p id="translation-text" class="caption-text empty">等待翻译… · Waiting for translation…</p>
-          </article>
-        </div>
+        <p class="helper-status">字幕内容显示在 native helper 的独立悬浮窗中。<br><span>Caption text is shown in the native helper overlay.</span></p>
         <div id="error-box" class="error-box" hidden role="alert">
           <strong>错误 · Error</strong>
           <p id="error-text"></p>

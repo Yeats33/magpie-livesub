@@ -106,3 +106,25 @@ h2 { margin-bottom: 5px; font-size: 18px; letter-spacing: -.01em; }
   .section-heading.compact { align-items: flex-start; display: block; }
   .audio-indicator { margin-top: 10px; }
 }
+.local-link-row {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  flex-wrap: wrap;
+}
+
+.local-link-row code {
+  flex: 1 1 18rem;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  padding: 0.55rem 0.7rem;
+  border: 1px solid var(--border, #d7dbe3);
+  border-radius: 0.55rem;
+  background: var(--surface-muted, #f6f7f9);
+}
+
+.helper-status {
+  margin: 0;
+  color: var(--muted, #667085);
+  line-height: 1.65;
+}

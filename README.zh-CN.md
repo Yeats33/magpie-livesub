@@ -39,7 +39,7 @@ magpie plugin add github:Yeats33/magpie-livesub
 需要固定已验收版本时，使用仓库/tag 格式。
 
 ```bash
-magpie plugin add github:Yeats33/magpie-livesub#livesub-v4.1-20261222
+magpie plugin add github:Yeats33/magpie-livesub#livesub-v4.2-20261222
 ```
 
 当插件宿主需要环境变量覆盖时，再显式设置网关目录，避免插件误读其他 checkout 或生产路径。
@@ -54,9 +54,9 @@ bun install
 ./native/build.sh
 ```
 
-Magpie 会加载包的 `index.mjs` 入口，并让 Bun 服务监听 `127.0.0.1:37841`。插件页入口只负责跳转到服务的 `/ui`，完整页面和静态资源由服务提供。打开 Magpie 提供的 LiveSub 页面，选择源语言、目标语言、远程 ASR 模型和 chat translation 模型。默认网关是 `http://127.0.0.1:3425`。两个服务都保持在回环地址。本插件不要使用 `--host 0.0.0.0`。
+Magpie 会加载包的 `index.mjs` 入口，并让 Bun 服务监听 `127.0.0.1:37841`。插件页入口只负责跳转到服务的 `/ui`，完整页面和静态资源由服务提供。服务页允许被 Magpie 页面宿主加载，并同时提供 `/`、`/ui`、`/entry.html` 和 `/gui/entry.html`。打开 Magpie 提供的 LiveSub 页面，选择源语言、目标语言、远程 ASR 模型和 chat translation 模型。页面还提供 **复制本地链接** 和 **在浏览器打开**，用于打开本机服务页面。默认网关是 `http://127.0.0.1:3425`。两个服务都保持在回环地址。本插件不要使用 `--host 0.0.0.0`。
 
-`bun install` 只安装 JavaScript 依赖，不会下载 ASR 或翻译模型。独立本机安装产生的 `bun.lock` 已加入忽略列表，仓库中的上游 `package-lock.json` 保持不变。
+`bun install` 只安装 JavaScript 依赖，不会下载 ASR 或翻译模型。GitHub 包包含 Swift helper 源码和构建脚本，但不包含预编译的 macOS helper。请在运行 Magpie 的 Mac 上构建 `native/magpie-livesub-helper`。独立本机安装产生的 `bun.lock` 已加入忽略列表，仓库中的上游 `package-lock.json` 保持不变。
 
 ## 构建 Swift helper
 
@@ -87,6 +87,8 @@ Magpie 会加载包的 `index.mjs` 入口，并让 Bun 服务监听 `127.0.0.1:3
 5. 在页面中点击 **停止**。插件会先停止 helper 和远程会话，再由 Magpie 卸载插件。
 
 点击 **开始** 前，先确认本机网关的模型列表包含可用的实时 WebSocket 传输模型。如果网关对 `openai/gpt-realtime` 返回 `404`，请启用兼容的本机 provider，或把传输模型改为该网关实际提供的模型。`/v1/audio/transcriptions` 请求成功，不能证明实时 WebSocket 链路可用。
+
+模型目录会先在本地服务端过滤，再交给页面。转写下拉框只显示被识别为 transcription、audio、speech、ASR、realtime 或 Whisper 的模型。翻译下拉框只显示 chat/text 模型。embedding、image、rerank、moderation 等与字幕无关的模型会被排除，页面不会直接加载完整的 `/v1/models?kind=all` 原始响应。
 
 停止操作必须幂等。重复点击停止不能再次结束已经关闭的 helper，也不能创建新的远程会话。配置页断开后，服务也应停止继续转发音频。
 
@@ -125,6 +127,7 @@ npm start
 ## 已知限制
 
 - Swift helper 已包含在 `native/` 中，但必须在 macOS 13 或更新版本上编译。Linux CI 无法链接 AppKit 或 ScreenCaptureKit。
+- GitHub 包不附带预编译 helper，因为 helper 依赖 macOS 系统框架。要在目标 Mac 上先执行 `./native/build.sh`，再进行真实采集。
 - 当前网关实时翻译 endpoint 未假定可用，首版路线是实时 ASR 加 chat translation。
 - 实时启动路径要求本机网关实际提供配置中的 WebSocket 传输模型。只有 `/v1/audio/transcriptions` 分段上传接口的网关，需要额外适配器才能运行这条流式实现。
 - 远程服务的延迟、限流、费用和区域可用性由本机网关配置的服务决定。
@@ -137,7 +140,7 @@ npm start
 确认新 tag 或 commit 后，可以从 GitHub 源更新。
 
 ```bash
-magpie plugin add github:Yeats33/magpie-livesub#livesub-v4.1-20261222
+magpie plugin add github:Yeats33/magpie-livesub#livesub-v4.2-20261222
 ```
 
 回滚时先停止插件，再使用 `github:owner/repo#tag-or-commit` 格式安装上一个已知可用的 tag 或 commit，然后重载 Magpie。

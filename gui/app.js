@@ -23,10 +23,12 @@ const elements = {
   statusText: $("status-text"),
   audioIndicator: $("audio-indicator"),
   audioText: $("audio-text"),
-  sourceText: $("source-text"),
-  translationText: $("translation-text"),
   errorBox: $("error-box"),
   errorText: $("error-text"),
+  localLink: $("local-link"),
+  copyLocalLink: $("copy-local-link"),
+  openLocalLink: $("open-local-link"),
+  localLinkHelp: $("local-link-help"),
 };
 
 const state = {
@@ -85,8 +87,6 @@ function clearMonitor() {
   state.translation = "";
   state.error = "";
   state.audio = false;
-  setText(elements.sourceText, "等待开始… · Waiting to start…", true);
-  setText(elements.translationText, "等待翻译… · Waiting for translation…", true);
   elements.errorBox.hidden = true;
   elements.errorText.textContent = "";
   updateAudio(false);
@@ -98,19 +98,88 @@ function jsonHeaders() {
 }
 
 async function requestJson(path, options = {}) {
-  const response = await fetch(path, {
-    cache: "no-store",
-    credentials: "same-origin",
-    ...options,
-    headers: { Accept: "application/json", ...(options.body ? { "Content-Type": "application/json" } : {}), ...(options.headers || {}) },
-  });
-  const contentType = response.headers.get("content-type") || "";
-  const body = contentType.includes("json") ? await response.json() : await response.text();
-  if (!response.ok) {
-    const message = body && typeof body === "object" ? (body.error || body.message) : body;
-    throw new Error(message || `Request failed (${response.status})`);
+  const { timeoutMs = 12000, ...requestOptions } = options;
+  const controller = new AbortController();
+  const timer = window.setTimeout(() => controller.abort(), timeoutMs);
+  const requestUrl = new URL(path, window.location.href).href;
+  try {
+    const response = await fetch(requestUrl, {
+      cache: "no-store",
+      credentials: "same-origin",
+      ...requestOptions,
+      signal: controller.signal,
+      headers: { Accept: "application/json", ...(requestOptions.body ? { "Content-Type": "application/json" } : {}), ...(requestOptions.headers || {}) },
+    });
+    const contentType = response.headers.get("content-type") || "";
+    let body;
+    try {
+      body = contentType.includes("json") ? await response.json() : await response.text();
+    } catch (error) {
+      throw new Error(`本地服务响应解析失败（HTTP ${response.status} ${response.statusText || ""}，${requestUrl}）：${error.message}`);
+    }
+    if (!response.ok) {
+      const message = body && typeof body === "object" ? (body.error || body.message) : body;
+      throw new Error(message || `本地服务请求失败（HTTP ${response.status}，${requestUrl}）`);
+    }
+    return body;
+  } catch (error) {
+    if (error?.name === "AbortError") throw new Error(`本地服务请求超时（${timeoutMs} ms） · Local service request timed out after ${timeoutMs} ms`);
+    if (error instanceof TypeError) throw new Error(`无法连接本地服务 · Unable to connect to the local service: ${error.message}`);
+    throw error;
+  } finally {
+    window.clearTimeout(timer);
   }
-  return body;
+}
+
+function localServiceUrl() {
+  const url = new URL("/", window.location.href);
+  if (!['http:', 'https:'].includes(url.protocol)) throw new Error("本地服务地址无效 · Invalid local service URL");
+  return url.href;
+}
+
+async function copyText(text) {
+  try {
+    if (typeof magpie !== "undefined" && typeof magpie.copy === "function") {
+      await magpie.copy(text);
+      return true;
+    }
+  } catch {}
+  try {
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch {}
+  return false;
+}
+
+function refreshLocalLink() {
+  try {
+    const url = localServiceUrl();
+    elements.localLink.textContent = url;
+    elements.localLink.title = url;
+    return url;
+  } catch (error) {
+    elements.localLink.textContent = error.message;
+    return "";
+  }
+}
+
+async function copyLocalLink() {
+  const url = refreshLocalLink();
+  if (!url) return;
+  const copied = await copyText(url);
+  elements.localLinkHelp.textContent = copied
+    ? "本地链接已复制。 · Local link copied."
+    : "无法访问剪贴板，请手动复制上面的链接。 · Clipboard unavailable, copy the link above manually.";
+}
+
+function openLocalLink() {
+  const url = refreshLocalLink();
+  if (!url) return;
+  let opened = null;
+  try { opened = window.open(url, "livesub-local", "noopener,noreferrer"); } catch {}
+  elements.localLinkHelp.textContent = opened
+    ? "已在浏览器打开本地字幕页面。 · Opened the local caption page in your browser."
+    : "浏览器阻止了弹窗，请复制链接后手动打开。 · The browser blocked the popup, so copy the link and open it manually.";
 }
 
 function modelName(model) {
@@ -126,10 +195,10 @@ function modelReady(model) {
   return true;
 }
 
-function flattenTranslationModels(payload) {
+function modelCandidates(payload, keys) {
   let candidates = payload;
   if (payload && typeof payload === "object" && !Array.isArray(payload)) {
-    candidates = payload.translation ?? payload.translations ?? payload.translate ?? payload.models ?? payload.data ?? [];
+    candidates = keys.map((key) => payload[key]).find((value) => Array.isArray(value)) ?? [];
   }
   if (!Array.isArray(candidates)) candidates = [];
   const values = [];
@@ -140,18 +209,65 @@ function flattenTranslationModels(payload) {
       values.push({ item: candidate, fallbackLabel: "" });
     }
   }
+  return values;
+}
+
+function modelIdentity(item) {
+  if (!item || typeof item !== "object") return modelName(item).toLowerCase();
+  return [
+    modelName(item),
+    item.kind,
+    item.type,
+    item.category,
+    item.family,
+    item.task,
+    item.modality,
+    item.capabilities,
+  ].filter(Boolean).join(" ").toLowerCase();
+}
+
+function flattenModelGroup(payload, keys, predicate) {
+  const values = modelCandidates(payload, keys);
   const seen = new Set();
   return values.flatMap(({ item, fallbackLabel }) => {
-    if (item && typeof item === "object") {
-      const family = String(item.type ?? item.kind ?? item.category ?? "").toLowerCase();
-      if (["asr", "transcription", "speech-to-text", "speech_to_text"].includes(family)) return [];
-    }
+    if (!predicate(item, modelIdentity(item))) return [];
     const id = modelName(item);
-    if (["gpt-live-transcribe", "gpt-realtime-whisper"].includes(id)) return [];
     if (!id || seen.has(id)) return [];
     seen.add(id);
     return [{ id, label: typeof item === "object" && item.label ? String(item.label) : (fallbackLabel ? `${fallbackLabel} / ${id}` : id), ready: modelReady(item) }];
   });
+}
+
+function flattenTranscriptionModels(payload) {
+  return flattenModelGroup(payload, ["transcription", "audio", "asr", "models", "data"], (item, identity) => {
+    if (item && typeof item === "object" && item.kind === "chat/text") return false;
+    return /transcrib|realtime|whisper|audio|speech|asr/.test(identity);
+  });
+}
+
+function flattenTranslationModels(payload) {
+  return flattenModelGroup(payload, ["translation", "chat", "text", "chatText", "models", "data"], (item, identity) => {
+    if (item && typeof item === "object" && item.kind === "transcription") return false;
+    return !/transcrib|realtime|whisper|audio|speech|asr/.test(identity);
+  });
+}
+
+function setModelOptions(select, models, emptyLabel) {
+  select.replaceChildren();
+  if (!models.length) {
+    select.add(new Option(emptyLabel, ""));
+    return "";
+  }
+  let firstReady = "";
+  for (const model of models) {
+    const option = new Option(model.ready ? model.label : `${model.label} · 未就绪`, model.id);
+    option.disabled = !model.ready;
+    option.dataset.ready = String(model.ready);
+    select.add(option);
+    if (model.ready && !firstReady) firstReady = model.id;
+  }
+  if (firstReady) select.value = firstReady;
+  return firstReady;
 }
 
 function chooseOption(select, value) {
@@ -180,27 +296,18 @@ async function loadModels() {
   elements.modelHelp.textContent = "正在读取本地模型目录… · Reading the local model directory…";
   try {
     const payload = await requestJson(ENDPOINTS.models);
-    const models = flattenTranslationModels(payload);
-    elements.translationModel.replaceChildren();
-    if (!models.length) {
-      const option = new Option("暂无翻译模型 · No translation models", "");
-      elements.translationModel.add(option);
-      elements.modelHelp.textContent = "本地服务没有可用翻译模型。 · No translation model is available from the local service.";
+    const transcriptionModels = flattenTranscriptionModels(payload);
+    const translationModels = flattenTranslationModels(payload);
+    const firstTranscription = setModelOptions(elements.transcriptionModel, transcriptionModels, "暂无转写模型 · No transcription models");
+    const firstTranslation = setModelOptions(elements.translationModel, translationModels, "暂无翻译模型 · No translation models");
+    if (!firstTranscription || !firstTranslation) {
+      elements.modelHelp.textContent = `本地模型目录缺少${firstTranscription ? "" : "转写"}${!firstTranscription && !firstTranslation ? "和" : ""}${firstTranslation ? "" : "翻译"}模型。 · The local model directory is missing ${firstTranscription ? "" : "transcription"}${!firstTranscription && !firstTranslation ? " and " : ""}${firstTranslation ? "" : "translation"} models.`;
       elements.modelHelp.classList.add("error");
       updateControls();
       return;
     }
-    let firstReady = "";
-    for (const model of models) {
-      const option = new Option(model.ready ? model.label : `${model.label} · 未就绪`, model.id);
-      option.disabled = !model.ready;
-      option.dataset.ready = String(model.ready);
-      elements.translationModel.add(option);
-      if (model.ready && !firstReady) firstReady = model.id;
-    }
-    if (firstReady) elements.translationModel.value = firstReady;
-    state.modelsLoaded = Boolean(firstReady);
-    elements.modelHelp.textContent = `${models.filter((model) => model.ready).length} 个可用翻译模型 · ${models.length} models listed locally`;
+    state.modelsLoaded = true;
+    elements.modelHelp.textContent = `${transcriptionModels.filter((model) => model.ready).length} 个可用转写模型，${translationModels.filter((model) => model.ready).length} 个可用翻译模型 · ${transcriptionModels.length} transcription, ${translationModels.length} translation models listed locally`;
     try {
       applyConfig(await requestJson(ENDPOINTS.config));
     } catch {
@@ -279,13 +386,11 @@ function handleEvent(raw) {
   if (["translation", "translated", "translation_delta", "target", "output"].includes(type)) {
     const replace = event.replace === true || type === "translated" || type === "target";
     state.translation = replace ? String(message) : state.translation + String(message);
-    setText(elements.translationText, state.translation || "等待翻译… · Waiting for translation…", !state.translation);
     return;
   }
   if (["source", "transcript", "transcription", "transcript_delta", "source_delta", "input"].includes(type)) {
     const replace = event.replace === true || event.final === true || type === "transcript" || type === "transcription";
     state.source = replace ? String(message) : state.source + String(message);
-    setText(elements.sourceText, state.source || "等待开始… · Waiting to start…", !state.source);
     return;
   }
   // Some services send a single object with source/translation fields.
@@ -293,11 +398,9 @@ function handleEvent(raw) {
   const translation = event.translation ?? event.translationText ?? event.target;
   if (source !== undefined) {
     state.source = String(source);
-    setText(elements.sourceText, state.source, !state.source);
   }
   if (translation !== undefined) {
     state.translation = String(translation);
-    setText(elements.translationText, state.translation, !state.translation);
   }
   if (event.audio !== undefined || event.audioInput !== undefined || event.hasAudio !== undefined) {
     updateAudio(event.audio ?? event.audioInput ?? event.hasAudio);
@@ -433,7 +536,10 @@ async function refreshModels() {
 elements.form.addEventListener("submit", (event) => { event.preventDefault(); void startSession(); });
 elements.stop.addEventListener("click", () => { void stopSession(); });
 elements.refresh.addEventListener("click", () => { void refreshModels(); });
+elements.copyLocalLink.addEventListener("click", () => { void copyLocalLink(); });
+elements.openLocalLink.addEventListener("click", openLocalLink);
 window.addEventListener("beforeunload", closeEvents);
 
 clearMonitor();
+refreshLocalLink();
 void loadModels();

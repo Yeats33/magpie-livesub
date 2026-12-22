@@ -39,7 +39,7 @@ magpie plugin add github:Yeats33/magpie-livesub
 To pin the tested release, use the repository/tag form.
 
 ```bash
-magpie plugin add github:Yeats33/magpie-livesub#livesub-v4.1-20261222
+magpie plugin add github:Yeats33/magpie-livesub#livesub-v4.2-20261222
 ```
 
 Set the gateway directory explicitly when the plugin host needs an environment override, so it cannot accidentally read a different checkout or a production path.
@@ -54,9 +54,9 @@ bun install
 ./native/build.sh
 ```
 
-Magpie loads the package `index.mjs` entry and starts the Bun service on `127.0.0.1:37841`. Its page entry is a small bootstrap that navigates to the service's `/ui` page, which serves the complete UI and static assets. Open the LiveSub page that Magpie provides, then select the source language, target language, remote ASR model, and chat translation model. The default gateway is `http://127.0.0.1:3425`. Keep both services on loopback. Do not use `--host 0.0.0.0` for this plugin.
+Magpie loads the package `index.mjs` entry and starts the Bun service on `127.0.0.1:37841`. Its page entry is a small bootstrap that navigates to the service's `/ui` page, which serves the complete UI and static assets. The service page is frame-safe for Magpie's page host and exposes the same page at `/`, `/ui`, `/entry.html`, and `/gui/entry.html`. Open the LiveSub page that Magpie provides, then select the source language, target language, remote ASR model, and chat translation model. The page includes **Copy local link** and **Open in browser** actions for the local service page. The default gateway is `http://127.0.0.1:3425`. Keep both services on loopback. Do not use `--host 0.0.0.0` for this plugin.
 
-`bun install` installs JavaScript dependencies. It does not download ASR or translation models. `bun.lock` is ignored for this independent local install because the repository keeps its upstream `package-lock.json` unchanged.
+`bun install` installs JavaScript dependencies. It does not download ASR or translation models. The GitHub package contains the Swift helper source and build script, but does not contain a precompiled macOS helper. Build `native/magpie-livesub-helper` on the Mac that will run Magpie. `bun.lock` is ignored for this independent local install because the repository keeps its upstream `package-lock.json` unchanged.
 
 ## Swift helper
 
@@ -88,6 +88,8 @@ After changing a denied permission, fully restart Magpie and the helper. Grant p
 6. Press **Stop** in the page. The plugin stops the helper and remote session before Magpie unloads the plugin.
 
 Before pressing **Start**, confirm that the local gateway's model list contains a compatible realtime transport model. If the gateway returns `404` for `openai/gpt-realtime`, enable a compatible local provider or choose the transport model supported by that gateway. Do not treat a successful `/v1/audio/transcriptions` request as proof that the realtime WebSocket path is available.
+
+The model directory is filtered before it reaches the page. The transcription selector receives only models classified as transcription, audio, speech, ASR, realtime, or Whisper models. The translation selector receives chat/text models. Embedding, image, reranking, moderation, and other non-caption models are removed by the local service, so the page does not load the complete raw `/v1/models?kind=all` response into the browser.
 
 Stop is idempotent. Repeating the stop action must not terminate an already closed helper a second time or create another remote session. A disconnected configuration page must also stop further audio forwarding.
 
@@ -126,6 +128,7 @@ The plugin does not upload audio to this repository and does not send API keys t
 ## Known limitations
 
 - The Swift helper is included in `native/`, but it must be compiled on macOS 13 or newer. Linux CI cannot link AppKit or ScreenCaptureKit.
+- The GitHub package does not ship a compiled helper because the helper links macOS frameworks. Run `./native/build.sh` on the target Mac before starting a real capture session.
 - The current gateway real-time translation endpoint is not assumed to work. The first release uses real-time ASR plus chat translation.
 - The realtime start path requires the local gateway to expose the configured WebSocket transport model. A gateway that only exposes `/v1/audio/transcriptions` cannot run this streaming implementation without an additional adapter.
 - Remote service latency, rate limits, costs, and regional availability come from the local gateway configuration.
@@ -138,7 +141,7 @@ The plugin does not upload audio to this repository and does not send API keys t
 Update from the GitHub source after reviewing the new tag or commit.
 
 ```bash
-magpie plugin add github:Yeats33/magpie-livesub#livesub-v4.1-20261222
+magpie plugin add github:Yeats33/magpie-livesub#livesub-v4.2-20261222
 ```
 
 To roll back, stop the plugin and install the previous known-good tag or commit with the `github:owner/repo#tag-or-commit` form, then reload Magpie.

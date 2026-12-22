@@ -25,9 +25,21 @@ async function gatewayFetch(config, path, init = {}) {
 
 function modelKind(model) {
   const value = typeof model === 'string' ? model : model?.id;
-  const text = `${value || ''} ${model?.kind || ''} ${model?.type || ''} ${JSON.stringify(model?.capabilities || '')}`.toLowerCase();
-  if (/transcrib|realtime|whisper|audio|speech|asr/.test(text)) return 'transcription';
-  if (/embedding|image|moderation|rerank/.test(text)) return 'other';
+  const identity = [
+    value,
+    model?.kind,
+    model?.type,
+    model?.category,
+    model?.family,
+    model?.task,
+    model?.modality
+  ].filter(Boolean).join(' ').toLowerCase();
+  const capabilities = JSON.stringify(model?.capabilities || '').toLowerCase();
+  if (/embedding|image|moderation|rerank/.test(identity)) return 'other';
+  const hasExcludedCapability = /embedding|image|moderation|rerank/.test(capabilities);
+  const hasTextCapability = /\btext(?:[-_ ]generation)?\b|chat|completion|language/.test(capabilities);
+  if (hasExcludedCapability && !hasTextCapability) return 'other';
+  if (/transcrib|realtime|whisper|audio|speech|asr/.test(`${identity} ${capabilities}`)) return 'transcription';
   return 'chat/text';
 }
 
@@ -43,13 +55,14 @@ export async function listModels(config) {
     })
     .filter(Boolean)
     .map((model) => ({ ...model, kind: modelKind(model) }));
+  const visibleModels = models.filter((model) => model.kind === 'transcription' || model.kind === 'chat/text');
   return {
-    models,
-    transcription: models.filter((model) => model.kind === 'transcription'),
-    chat: models.filter((model) => model.kind === 'chat/text'),
-    text: models.filter((model) => model.kind === 'chat/text'),
-    chatText: models.filter((model) => model.kind === 'chat/text'),
-    translation: models.filter((model) => model.kind === 'chat/text')
+    models: visibleModels,
+    transcription: visibleModels.filter((model) => model.kind === 'transcription'),
+    chat: visibleModels.filter((model) => model.kind === 'chat/text'),
+    text: visibleModels.filter((model) => model.kind === 'chat/text'),
+    chatText: visibleModels.filter((model) => model.kind === 'chat/text'),
+    translation: visibleModels.filter((model) => model.kind === 'chat/text')
   };
 }
 
