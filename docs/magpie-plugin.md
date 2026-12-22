@@ -31,7 +31,7 @@ magpie plugin add github:Yeats33/magpie-livesub
 固定已验收版本时使用仓库/tag 格式。
 
 ```bash
-magpie plugin add github:Yeats33/magpie-livesub/livesub-v4-20261222
+magpie plugin add github:Yeats33/magpie-livesub#livesub-v4.1-20261222
 ```
 
 插件宿主需要环境变量覆盖时，再确认运行位置是本机 Magpie 的插件目录，并把网关目录显式传给进程，避免从错误的工作目录读取配置。
@@ -116,14 +116,14 @@ Magpie 读取 `index.mjs` 的 `server` 入口，并在 `127.0.0.1:37841` 启动 
 更新时固定到已审阅的 tag 或 commit。
 
 ```bash
-magpie plugin add github:Yeats33/magpie-livesub/livesub-v4-20261222
+magpie plugin add github:Yeats33/magpie-livesub#livesub-v4.1-20261222
 ```
 
-回滚时停止插件，移除当前 GitHub 安装，再安装上一个已知可用的 tag 或 commit，最后重载 Magpie。
+回滚时停止插件，移除当前 GitHub 安装，再使用 `github:owner/repo#tag-or-commit` 安装上一个已知可用的 tag 或 commit，最后重载 Magpie。
 
 ```bash
 magpie plugin rm github:Yeats33/magpie-livesub
-magpie plugin add github:Yeats33/magpie-livesub/<previous-tag-or-commit>
+magpie plugin add github:Yeats33/magpie-livesub#<previous-tag-or-commit>
 ```
 
 ## 离线测试

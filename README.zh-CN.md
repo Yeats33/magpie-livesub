@@ -39,7 +39,7 @@ magpie plugin add github:Yeats33/magpie-livesub
 需要固定已验收版本时，使用仓库/tag 格式。
 
 ```bash
-magpie plugin add github:Yeats33/magpie-livesub/livesub-v4-20261222
+magpie plugin add github:Yeats33/magpie-livesub#livesub-v4.1-20261222
 ```
 
 当插件宿主需要环境变量覆盖时，再显式设置网关目录，避免插件误读其他 checkout 或生产路径。
@@ -137,14 +137,14 @@ npm start
 确认新 tag 或 commit 后，可以从 GitHub 源更新。
 
 ```bash
-magpie plugin add github:Yeats33/magpie-livesub/livesub-v4-20261222
+magpie plugin add github:Yeats33/magpie-livesub#livesub-v4.1-20261222
 ```
 
-回滚时先停止插件，再使用同样的 `github:owner/repo/tag` 格式安装上一个已知可用的 tag 或 commit，然后重载 Magpie。
+回滚时先停止插件，再使用 `github:owner/repo#tag-or-commit` 格式安装上一个已知可用的 tag 或 commit，然后重载 Magpie。
 
 ```bash
 magpie plugin rm github:Yeats33/magpie-livesub
-magpie plugin add github:Yeats33/magpie-livesub/<previous-tag-or-commit>
+magpie plugin add github:Yeats33/magpie-livesub#<previous-tag-or-commit>
 ```
 
 ## 离线测试

@@ -39,7 +39,7 @@ magpie plugin add github:Yeats33/magpie-livesub
 To pin the tested release, use the repository/tag form.
 
 ```bash
-magpie plugin add github:Yeats33/magpie-livesub/livesub-v4-20261222
+magpie plugin add github:Yeats33/magpie-livesub#livesub-v4.1-20261222
 ```
 
 Set the gateway directory explicitly when the plugin host needs an environment override, so it cannot accidentally read a different checkout or a production path.
@@ -138,14 +138,14 @@ The plugin does not upload audio to this repository and does not send API keys t
 Update from the GitHub source after reviewing the new tag or commit.
 
 ```bash
-magpie plugin add github:Yeats33/magpie-livesub/livesub-v4-20261222
+magpie plugin add github:Yeats33/magpie-livesub#livesub-v4.1-20261222
 ```
 
-To roll back, stop the plugin and install the previous known-good tag or commit with the same `github:owner/repo/tag` form, then reload Magpie.
+To roll back, stop the plugin and install the previous known-good tag or commit with the `github:owner/repo#tag-or-commit` form, then reload Magpie.
 
 ```bash
 magpie plugin rm github:Yeats33/magpie-livesub
-magpie plugin add github:Yeats33/magpie-livesub/<previous-tag-or-commit>
+magpie plugin add github:Yeats33/magpie-livesub#<previous-tag-or-commit>
 ```
 
 ## Offline tests
