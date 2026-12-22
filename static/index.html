@@ -1,0 +1,296 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <title>LiveSub</title>
+  <!-- PWA: after "Add to Home Screen", iOS launches in fullscreen mode
+       (no URL bar, no tab bar). Recovers ~50-100px of vertical space,
+       especially valuable on iPhone landscape. -->
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="LiveSub">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="theme-color" content="#0a0a0a">
+  <link rel="manifest" href="static/manifest.json">
+  <link rel="icon" type="image/svg+xml" href="static/logo.svg">
+  <link rel="icon" type="image/png" sizes="192x192" href="static/icon-192.png">
+  <link rel="apple-touch-icon" href="static/apple-touch-icon.png">
+  <link rel="stylesheet" href="static/style.css">
+</head>
+<body>
+  <div id="controls">
+    <button id="toggle"><span class="icon">▶</span><span class="label"><span class="label-start">Start</span><span class="label-stop">Stop</span></span></button>
+    <!-- Options can't hold SVG: the icon for the picked source sits over the
+         select's left padding (app.js sets data-source). -->
+    <span id="input-source-picker">
+      <svg class="icon icon-mic" viewBox="0 0 16 16" width="1em" height="1em" aria-hidden="true"
+           fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round">
+        <rect x="5.5" y="1.5" width="5" height="8" rx="2.5"/>
+        <path d="M3 7.5a5 5 0 0 0 10 0M8 12.5v2"/>
+      </svg>
+      <svg class="icon icon-screen" viewBox="0 0 16 16" width="1em" height="1em" aria-hidden="true"
+           fill="none" stroke="currentColor" stroke-width="1.4">
+        <rect x="1.5" y="2.5" width="13" height="11" rx="1.5"/>
+        <path d="M1.5 6h13"/>
+        <circle cx="3.9" cy="4.25" r="0.6" fill="currentColor" stroke="none"/>
+        <circle cx="5.9" cy="4.25" r="0.6" fill="currentColor" stroke="none"/>
+      </svg>
+      <svg class="icon icon-system" viewBox="0 0 16 16" width="1em" height="1em" aria-hidden="true"
+           fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round" stroke-linecap="round">
+        <path d="M2 6h2.5L8 3v10L4.5 10H2z"/>
+        <path d="M10.5 5.5a3.5 3.5 0 0 1 0 5M12.5 3.5a6.3 6.3 0 0 1 0 9"/>
+      </svg>
+      <!-- Tab in the browser, System audio in the desktop app (app.js
+           removes the other). -->
+      <select id="input-source" title="Audio source" data-i18n-title>
+        <option value="mic" data-i18n>Mic</option>
+        <option value="screen" data-i18n>Tab</option>
+        <option value="system" data-i18n>System audio</option>
+      </select>
+    </span>
+    <!-- The meter before the status: the status text changes length. -->
+    <div id="vu" title="audio level" data-i18n-title>
+      <div id="vu-fill"></div>
+    </div>
+    <span id="status">idle</span>
+    <span class="spacer"></span>
+    <span class="badge" id="badge-mic" title="last audio peak (0-32767)">peak —</span>
+    <span class="badge" id="badge-asr" title="ASR session count">asr 0</span>
+    <span class="badge" id="badge-translate" title="translations completed / pending">tr 0/0</span>
+    <button id="settings-toggle" class="secondary">
+      <svg class="icon" viewBox="0 0 16 16" width="1em" height="1em" aria-hidden="true"
+           fill="none" stroke="currentColor">
+        <circle cx="8" cy="8" r="4.3" stroke-width="1.4"/>
+        <circle cx="8" cy="8" r="1.6" stroke-width="1.4"/>
+        <path stroke-width="2.2" d="M13 8H15M11.54 11.54L12.95 12.95M8 13V15M4.46 11.54L3.05 12.95M3 8H1M4.46 4.46L3.05 3.05M8 3V1M11.54 4.46L12.95 3.05"/>
+      </svg><span class="label" data-i18n>Settings</span>
+    </button>
+    <!-- Only where Document Picture-in-Picture exists (Chrome / Edge), or
+         in the desktop app. -->
+    <button id="pip" class="secondary" title="Show captions in an always-on-top window" data-i18n-title hidden>
+      <!-- The usual picture-in-picture glyph: a small window in a large one. -->
+      <svg class="icon" viewBox="0 0 16 16" width="1em" height="1em" aria-hidden="true">
+        <rect x="1.5" y="2.5" width="13" height="11" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.4"/>
+        <rect x="8" y="8" width="5" height="4" rx="0.5" fill="currentColor"/>
+      </svg><span class="label" data-i18n>Pop out</span>
+    </button>
+    <button id="clear" class="secondary"><span class="icon">✕</span><span class="label" data-i18n>Clear</span></button>
+  </div>
+
+  <div id="settings-panel" hidden>
+   <div class="settings-form">
+    <button type="button" id="settings-close" title="Close" data-i18n-title>✕</button>
+    <div class="settings-tabs" role="tablist">
+      <button type="button" role="tab" data-tab="session" data-i18n>Session</button>
+      <button type="button" role="tab" data-tab="backends" data-i18n>Backends</button>
+      <button type="button" role="tab" data-tab="services" data-i18n>Services</button>
+      <button type="button" role="tab" data-tab="display" data-i18n>Display</button>
+    </div>
+    <div class="settings-tab-body">
+    <div class="settings-tab" role="tabpanel" data-tab="session">
+    <div class="row">
+      <label for="source-lang-select" data-i18n>Source language</label>
+      <!-- Normal mode: 11-language <select> = intersection of what every
+           hint-accepting backend supports (qwen3-asr-flash-realtime's set).
+           Debug mode swaps in the free-text input + datalist below for
+           access to qwen-local's extra ~20 languages and any value the user
+           wants to pass through to Whisper's 70+. CSS toggles visibility. -->
+      <select id="source-lang-select">
+        <option value="auto" data-i18n>Auto-detect</option>
+        <option value="Chinese" data-i18n>Chinese</option>
+        <option value="English" data-i18n>English</option>
+        <option value="Japanese" data-i18n>Japanese</option>
+        <option value="Korean" data-i18n>Korean</option>
+        <option value="Spanish" data-i18n>Spanish</option>
+        <option value="French" data-i18n>French</option>
+        <option value="German" data-i18n>German</option>
+        <option value="Italian" data-i18n>Italian</option>
+        <option value="Portuguese" data-i18n>Portuguese</option>
+        <option value="Russian" data-i18n>Russian</option>
+        <option value="Arabic" data-i18n>Arabic</option>
+      </select>
+      <input id="source-lang-input" type="text" placeholder="auto" list="lang-options">
+      <datalist id="lang-options">
+        <option value="auto">
+        <option value="Cantonese">
+        <option value="Vietnamese">
+        <option value="Thai">
+        <option value="Hindi">
+        <option value="Indonesian">
+        <option value="Turkish">
+        <option value="Dutch">
+        <option value="Polish">
+      </datalist>
+    </div>
+    <div class="row">
+      <label for="target-lang" data-i18n>Target language</label>
+      <input id="target-lang" type="text" placeholder="Chinese (Simplified)">
+    </div>
+    <div class="row span2 context-card">
+    <p class="hint context-note" id="context-note" hidden></p>
+    <div class="row span2" id="scene-seed-row" data-uses="context">
+      <label for="scene-seed"><span data-i18n>Topic for research</span> <span class="optional" data-i18n>optional</span></label>
+      <div class="hint-scene-row">
+        <input id="scene-seed" type="text" data-i18n-placeholder
+          placeholder="e.g. μ's Final Live concert; ICASSP 2026 keynote; FromSoftware Elden Ring stream">
+        <select id="hint-backend" title="Search engine" data-i18n-title></select>
+        <button id="hint-generate" class="secondary" type="button">✨ <span data-i18n>Research</span></button>
+      </div>
+      <p class="hint" data-i18n>Fills in Scene and Glossary from a web search.</p>
+      <span id="hint-status" class="muted"></span>
+    </div>
+    <div class="row span2" data-uses="scene">
+      <label for="scene"><span data-i18n>Scene summary</span> <span class="optional" data-i18n>optional</span></label>
+      <textarea id="scene" rows="3" data-i18n-placeholder
+        placeholder="e.g. Live concert by Japanese idol group μ's; use casual Chinese fan-slang and preserve idol terminology like 推し / ペンライト."></textarea>
+      <p class="hint" data-i18n>Notes for the translator: setting, tone, style.</p>
+    </div>
+    <div class="row span2" data-uses="glossary">
+      <label for="glossary"><span data-i18n>Glossary</span> <span class="optional" data-i18n>optional</span></label>
+      <textarea id="glossary" rows="4"
+        placeholder="高坂穂乃果, 絢瀬絵里, μ's, アンコール, ペンライト, ..."></textarea>
+      <p class="hint" data-i18n>Names and terms in the source language, comma-separated.</p>
+    </div>
+    </div>
+    </div>
+    <div class="settings-tab" role="tabpanel" data-tab="backends">
+    <div class="row">
+      <label for="asr-backend" data-i18n>Speech-to-text backend</label>
+      <select id="asr-backend">
+        <!-- options populated from /api/backends on load -->
+      </select>
+      <!-- Shown when the picked local model isn't downloaded yet. -->
+      <p class="hint asr-model-hint" id="asr-model-hint" hidden>
+        <span></span>
+        <button type="button" class="secondary"></button>
+      </p>
+    </div>
+    <div class="row">
+      <label for="translate-backend" data-i18n>Translation backend</label>
+      <select id="translate-backend">
+        <!-- options populated from /api/backends on load -->
+      </select>
+      <p class="hint asr-model-hint" id="mt-model-hint" hidden>
+        <span></span>
+        <button type="button" class="secondary"></button>
+      </p>
+      <p class="hint more-models"><button type="button" class="link" id="more-models" data-i18n>API keys and more models…</button></p>
+    </div>
+    <!-- Only when the qwen_asr binary was found. -->
+    <div class="row span2 settings-section" id="models-section" hidden>
+      <h3 class="section-title" data-i18n>Speech-to-text models</h3>
+      <div id="models-list"></div>
+    </div>
+    <div class="row span2 settings-section" id="mt-models-section" hidden>
+      <h3 class="section-title" data-i18n>Translation models</h3>
+      <div id="mt-models-list"></div>
+    </div>
+    <p id="models-dir" class="hint row span2" hidden></p>
+    </div>
+    <!-- The services behind the cloud backends: keys, which of their models
+         the Backends tab lists. Edited in the desktop app; a server started
+         from the command line shows what its files set. -->
+    <div class="settings-tab" role="tabpanel" data-tab="services">
+    <p class="hint row span2" id="services-intro"></p>
+    <div class="row span2" id="providers-list"></div>
+    <!-- Desktop app only, as are the two below. -->
+    <div class="row span2" id="provider-add-row" hidden>
+      <button type="button" class="secondary" id="provider-add" data-i18n>Add a service…</button>
+      <form id="provider-add-form" class="provider-form" hidden>
+        <label for="provider-add-name" data-i18n>Name</label>
+        <input id="provider-add-name" type="text" placeholder="Ollama" required maxlength="40">
+        <label for="provider-add-api" data-i18n>API type</label>
+        <select id="provider-add-api">
+          <option value="openai" data-i18n>OpenAI-compatible</option>
+          <option value="anthropic" data-i18n>Anthropic-compatible</option>
+        </select>
+        <label for="provider-add-url" data-i18n>API address</label>
+        <input id="provider-add-url" type="url" placeholder="http://127.0.0.1:11434/v1" required>
+        <label for="provider-add-key"><span data-i18n>API key</span> <span class="optional" data-i18n>optional</span></label>
+        <input id="provider-add-key" type="password" autocomplete="off" spellcheck="false">
+        <div class="provider-actions">
+          <button type="submit" data-i18n>Add</button>
+          <button type="button" class="secondary" id="provider-add-cancel" data-i18n>Cancel</button>
+        </div>
+      </form>
+    </div>
+    <div class="row span2 settings-section" id="mirrors-section" hidden>
+      <h3 class="section-title" data-i18n>Model downloads</h3>
+      <p class="hint" data-i18n>Where local models are downloaded from. Set a mirror if downloads are slow or blocked.</p>
+      <div class="provider-form">
+        <label for="mirror-hf" data-i18n>Speech-to-text models</label>
+        <input id="mirror-hf" type="url" spellcheck="false">
+        <label for="mirror-mt" data-i18n>Translation models</label>
+        <input id="mirror-mt" type="url" spellcheck="false">
+      </div>
+    </div>
+    <p id="desktop-config" class="hint row span2" hidden>
+      <span data-i18n>Advanced settings go in .env in the settings folder.</span>
+      <button type="button" class="secondary" id="open-config-dir" data-i18n>Open settings folder</button>
+      <button type="button" class="secondary" id="restart-server" data-i18n>Restart server</button>
+    </p>
+    </div>
+    <div class="settings-tab" role="tabpanel" data-tab="display">
+    <div class="row">
+      <label for="ui-lang" data-i18n>Interface language</label>
+      <select id="ui-lang">
+        <option value="auto" data-i18n>Follow browser</option>
+        <!-- one option per UI_LANGS entry (app.js) -->
+      </select>
+    </div>
+    <div class="row span2">
+      <label class="toggle-row">
+        <input id="font-large" type="checkbox">
+        <span>
+          <span class="toggle-title" data-i18n>Large captions</span>
+          <span class="hint" data-i18n>For viewing from a distance.</span>
+        </span>
+      </label>
+    </div>
+    <div class="row span2">
+      <label class="toggle-row">
+        <input id="debug-mode" type="checkbox">
+        <span>
+          <span class="toggle-title" data-i18n>Debug mode</span>
+          <span class="hint" data-i18n>Diagnostic badges and extra, less tested source languages.</span>
+        </span>
+      </label>
+    </div>
+    </div>
+    </div>
+   </div>
+  </div>
+
+  <div id="history"></div>
+
+  <!-- Before anything is captioned: setup steps or a short how-to (app.js). -->
+  <div id="welcome" hidden>
+    <div class="welcome-card"></div>
+  </div>
+
+  <div id="caption-stack">
+    <div id="caption-prev" class="caption-zone prev" hidden>
+      <div id="prev-transcript" class="line transcript"></div>
+      <div id="prev-translation" class="line translation"></div>
+    </div>
+    <div id="caption-current" class="caption-zone live">
+      <div id="transcript" class="line transcript"></div>
+      <div id="translation" class="line translation"></div>
+      <div id="latest" class="line transcript latest" hidden></div>
+    </div>
+  </div>
+  <!-- Takes the caption stack's place while it is in the pop-out window. -->
+  <div id="pip-note" hidden>
+    <span data-i18n>Captions are in the pop-out window.</span>
+    <button type="button" class="secondary" id="pip-return" data-i18n>Bring back</button>
+    <!-- Desktop app only: clicks go through the overlay to what's below. -->
+    <label id="click-through-row" hidden>
+      <input id="click-through" type="checkbox">
+      <span data-i18n>Click-through</span>
+    </label>
+  </div>
+
+  <script src="static/app.js" type="module"></script>
+</body>
+</html>

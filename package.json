@@ -1,0 +1,100 @@
+{
+  "name": "magpie-livesub",
+  "version": "0.7.0",
+  "description": "Real-time bilingual live caption server",
+  "license": "MIT",
+  "author": "nexustar",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Yeats33/magpie-livesub.git"
+  },
+  "homepage": "https://github.com/Yeats33/magpie-livesub",
+  "bugs": "https://github.com/Yeats33/magpie-livesub/issues",
+  "type": "module",
+  "engines": {
+    "node": ">=22.15"
+  },
+  "bin": {
+    "livesub": "bin/livesub.mjs"
+  },
+  "files": [
+    "dist",
+    "static",
+    "vendor",
+    "bin",
+    ".env.example",
+    "livesub.toml.example",
+    "index.mjs",
+    "backend",
+    "native",
+    "gui"
+  ],
+  "keywords": [
+    "asr",
+    "speech-to-text",
+    "live-captions",
+    "subtitles",
+    "translation",
+    "bilingual",
+    "qwen",
+    "websocket",
+    "magpie",
+    "magpie-page",
+    "magpie-plugin"
+  ],
+  "scripts": {
+    "start": "tsx src/server.ts",
+    "dev": "tsx watch src/server.ts",
+    "typecheck": "tsc --noEmit",
+    "build": "tsc",
+    "prepack": "tsc",
+    "desktop": "tsc && electron desktop/main.mjs",
+    "desktop:dist": "tsc --noEmit && node desktop/build/bundle.mjs && electron-builder"
+  },
+  "dependencies": {
+    "@anthropic-ai/sdk": "^0.132.1",
+    "@google/genai": "^2.21.0",
+    "dotenv": "^16.4.5",
+    "openai": "^6.10.0",
+    "smol-toml": "^1.4.2",
+    "ws": "^8.18.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.5",
+    "@types/ws": "^8.5.13",
+    "electron": "^44.9.2",
+    "electron-builder": "^26.15.3",
+    "esbuild": "^0.28.2",
+    "tsx": "^4.19.0",
+    "typescript": "^5.6.0"
+  },
+  "optionalDependencies": {
+    "quickasr": "^0.7.0"
+  },
+  "main": "index.mjs",
+  "magpie": {
+    "name": "LiveSub",
+    "summary": {
+      "en": "Remote bilingual live captions for Mac system audio, using the local Magpie gateway.",
+      "zh": "在 Mac 本机采集系统音频，经本机 Magpie 网关生成远程实时双语字幕。"
+    },
+    "page": {
+      "title": "LiveSub",
+      "file": "gui/entry.html",
+      "keepAlive": true,
+      "service": {
+        "port": 37841,
+        "option": "port"
+      }
+    },
+    "options": {
+      "port": 37841,
+      "gatewayPort": 3425,
+      "transcriptionModel": "gpt-live-transcribe",
+      "realtimeModel": "openai/gpt-realtime",
+      "translationModel": "gpt-4o-mini",
+      "sourceLanguage": "auto",
+      "targetLanguage": "zh-CN"
+    }
+  }
+}

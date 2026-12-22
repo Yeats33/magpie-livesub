@@ -1,0 +1,131 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="color-scheme" content="light dark">
+    <title>Magpie LiveSub</title>
+    <link rel="stylesheet" href="./style.css">
+  </head>
+  <body>
+    <main class="shell" aria-labelledby="page-title">
+      <header class="page-header">
+        <div>
+          <p class="eyebrow">MAGPIE PLUGIN</p>
+          <h1 id="page-title">实时双语字幕 <span>LiveSub</span></h1>
+          <p class="subtitle">在 Magpie 中控制实时转写与翻译。</p>
+        </div>
+        <div id="status-pill" class="status-pill idle" role="status" aria-live="polite">
+          <span class="status-dot" aria-hidden="true"></span>
+          <span id="status-text">未运行 · Idle</span>
+        </div>
+      </header>
+
+      <section class="notice" aria-label="native helper notice">
+        <span class="notice-icon" aria-hidden="true">▣</span>
+        <p><strong>字幕悬浮窗由 native helper 提供。</strong> 本页面只负责配置和状态显示，不会重复请求系统音频权限。<br>
+          <span>Native helper owns the caption overlay and audio access. This page does not request system permissions again.</span></p>
+      </section>
+
+      <section class="card settings-card" aria-labelledby="settings-title">
+        <div class="section-heading">
+          <div>
+            <h2 id="settings-title">字幕设置 <span>Caption settings</span></h2>
+            <p>选择本次会话使用的语言和模型。</p>
+          </div>
+          <button id="refresh-models" class="icon-button" type="button" title="刷新模型目录 · Refresh models" aria-label="刷新模型目录">↻</button>
+        </div>
+        <form id="settings-form" autocomplete="off">
+          <div class="field-grid">
+            <label class="field">
+              <span>源语言 <small>Source language</small></span>
+              <select id="source-language" name="sourceLanguage">
+                <option value="auto">自动识别 · Auto detect</option>
+                <option value="zh">中文 · Chinese</option>
+                <option value="en">English · 英语</option>
+                <option value="ja">日本語 · 日语</option>
+                <option value="ko">한국어 · 韩语</option>
+                <option value="es">Español · 西班牙语</option>
+                <option value="fr">Français · 法语</option>
+                <option value="de">Deutsch · 德语</option>
+                <option value="it">Italiano · 意大利语</option>
+                <option value="pt">Português · 葡萄牙语</option>
+                <option value="ru">Русский · 俄语</option>
+              </select>
+            </label>
+            <label class="field">
+              <span>目标语言 <small>Target language</small></span>
+              <select id="target-language" name="targetLanguage">
+                <option value="zh-Hans">简体中文 · Chinese (Simplified)</option>
+                <option value="en">English · 英语</option>
+                <option value="ja">日本語 · 日语</option>
+                <option value="ko">한국어 · 韩语</option>
+                <option value="es">Español · 西班牙语</option>
+                <option value="fr">Français · 法语</option>
+                <option value="de">Deutsch · 德语</option>
+                <option value="it">Italiano · 意大利语</option>
+                <option value="pt">Português · 葡萄牙语</option>
+                <option value="ru">Русский · 俄语</option>
+              </select>
+            </label>
+            <label class="field">
+              <span>转写模型 <small>Transcription model</small></span>
+              <select id="transcription-model" name="transcriptionModel">
+                <option value="gpt-live-transcribe">gpt-live-transcribe</option>
+                <option value="gpt-realtime-whisper">gpt-realtime-whisper</option>
+              </select>
+            </label>
+            <label class="field">
+              <span>翻译模型 <small>Translation model</small></span>
+              <select id="translation-model" name="translationModel" disabled>
+                <option value="">加载模型目录… · Loading models…</option>
+              </select>
+            </label>
+          </div>
+          <p id="model-help" class="field-help" aria-live="polite">正在读取本地模型目录… · Reading the local model directory…</p>
+          <div class="actions">
+            <button id="start-button" class="button primary" type="submit" disabled>
+              <span class="button-label">开始 <small>Start</small></span>
+            </button>
+            <button id="stop-button" class="button secondary" type="button" disabled>
+              <span class="button-label">停止 <small>Stop</small></span>
+            </button>
+          </div>
+        </form>
+      </section>
+
+      <section class="card monitor-card" aria-labelledby="monitor-title">
+        <div class="section-heading compact">
+          <div>
+            <h2 id="monitor-title">实时状态 <span>Live status</span></h2>
+          </div>
+          <div id="audio-indicator" class="audio-indicator unavailable" aria-live="polite">
+            <span class="audio-dot" aria-hidden="true"></span>
+            <span id="audio-text">无音频输入 · No audio input</span>
+          </div>
+        </div>
+        <div class="monitor-grid">
+          <article class="caption-panel source-panel">
+            <div class="panel-label"><span>源文</span><small>Source</small></div>
+            <p id="source-text" class="caption-text empty">等待开始… · Waiting to start…</p>
+          </article>
+          <article class="caption-panel translation-panel">
+            <div class="panel-label"><span>译文</span><small>Translation</small></div>
+            <p id="translation-text" class="caption-text empty">等待翻译… · Waiting for translation…</p>
+          </article>
+        </div>
+        <div id="error-box" class="error-box" hidden role="alert">
+          <strong>错误 · Error</strong>
+          <p id="error-text"></p>
+        </div>
+      </section>
+
+      <footer class="page-footer">
+        <span>Magpie sandbox</span>
+        <span aria-hidden="true">•</span>
+        <span>Local service connection only</span>
+      </footer>
+    </main>
+    <script type="module" src="./app.js"></script>
+  </body>
+</html>

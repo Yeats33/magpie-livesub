@@ -1,0 +1,8 @@
+node_modules/
+dist/
+dist-desktop/
+*.tsbuildinfo
+.env
+release/
+
+bun.lock
