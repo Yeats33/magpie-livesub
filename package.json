@@ -90,9 +90,9 @@
     "options": {
       "port": 37841,
       "gatewayPort": 3425,
-      "transcriptionModel": "gpt-live-transcribe",
-      "realtimeModel": "openai/gpt-realtime",
-      "translationModel": "gpt-4o-mini",
+      "transcriptionModel": "",
+      "realtimeModel": "",
+      "translationModel": "",
       "sourceLanguage": "auto",
       "targetLanguage": "zh-CN"
     }

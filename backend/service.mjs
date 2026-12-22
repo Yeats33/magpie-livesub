@@ -89,8 +89,11 @@ function decodeWebSocketData(value) {
   return '';
 }
 
-export function createService(initialOptions = {}) {
+export function createService(initialOptions = {}, dependencies = {}) {
   let config = mergeConfig(initialOptions);
+  const helperFactory = dependencies.startHelper || startHelper;
+  const listModelsFactory = dependencies.listModels || listModels;
+  const WebSocketFactory = dependencies.WebSocket || globalThis.WebSocket;
   let server = null;
   let helper = null;
   let realtime = null;
@@ -98,6 +101,9 @@ export function createService(initialOptions = {}) {
   let stopping = false;
   let stoppingPromise = null;
   let sessionGeneration = 0;
+  let helperGeneration = 0;
+  let realtimeUnavailable = false;
+  let audioDropReported = false;
   let sequence = 0;
   const websocketClients = new Set();
   const sseClients = new Set();
@@ -123,6 +129,75 @@ export function createService(initialOptions = {}) {
     if (!realtime || realtime.readyState !== WebSocket.OPEN) return false;
     realtime.send(JSON.stringify(payload));
     return true;
+  }
+
+  async function discoverModels() {
+    return listModelsFactory(config);
+  }
+
+  function chooseTransportModel(models, requested) {
+    const realtimeModels = (models?.realtime || []).filter((model) => model?.supportsRealtime);
+    if (requested) {
+      const selected = realtimeModels.find((model) => model.id === requested);
+      if (selected) return selected;
+      const known = (models?.models || []).find((model) => model.id === requested);
+      if (known?.supportsAudioTranscription) {
+        throw new Error('selected transcription model only supports audio transcription, not realtime WebSocket');
+      }
+      throw new Error('selected transcription model is not a realtime WebSocket model');
+    }
+    if (!realtimeModels.length) throw new Error('current gateway has no realtime WebSocket model');
+    return realtimeModels[0];
+  }
+
+  async function ensureHelper() {
+    if (helper) return helper;
+    const generation = ++helperGeneration;
+    try {
+      const current = helperFactory(config, {
+        audio(audio) {
+          if (generation !== helperGeneration || !active) return;
+          if (!sendRealtime({ type: 'input_audio_buffer.append', audio })) {
+            if (!audioDropReported) {
+              audioDropReported = true;
+              status(realtimeUnavailable
+                ? 'audio capture is active, but realtime WebSocket is unavailable'
+                : 'audio received before realtime connection was ready', 'error');
+            }
+          }
+        },
+        status(message) {
+          publish(event('status', { level: 'info', message }));
+        },
+        error(message) {
+          status(message, 'error');
+        },
+        exit(code) {
+          if (generation !== helperGeneration) return;
+          helper = null;
+          if (active && !stopping) {
+            status(`native helper exited (${code ?? 'unknown'})`, 'error');
+            void stopSession();
+          }
+        }
+      });
+      helper = current;
+      return current;
+    } catch (error) {
+      status(`native helper failed: ${error.message}`, 'error');
+      throw error;
+    }
+  }
+
+  async function overlayAction(action) {
+    if (!['show', 'hide', 'close'].includes(action)) throw new Error('unknown overlay action');
+    if (action === 'show') {
+      const current = await ensureHelper();
+      if (!await current.send({ command: 'show' })) throw new Error('native helper did not accept show');
+    } else if (helper) {
+      if (!await helper.send({ command: action })) throw new Error(`native helper did not accept ${action}`);
+    }
+    return { ok: true, action, helper: Boolean(helper) };
   }
 
   async function translate(source) {
@@ -183,11 +258,12 @@ export function createService(initialOptions = {}) {
 
   function connectRealtime(generation) {
     return new Promise((resolve, reject) => {
-      const url = gatewayRealtimeUrl(config, config.realtimeModel || config.transcriptionModel);
+      const url = gatewayRealtimeUrl(config, config.realtimeModel);
       let settled = false;
       let socket;
       try {
-        socket = new WebSocket(url, {
+        if (typeof WebSocketFactory !== 'function') throw new Error('WebSocket is unavailable');
+        socket = new WebSocketFactory(url, {
           headers: {
             Authorization: MAGPIE_AUTHORIZATION,
             'OpenAI-Beta': 'realtime=v1'
@@ -248,51 +324,52 @@ export function createService(initialOptions = {}) {
     if (active) throw new Error('a capture session is already running');
     const sessionOverrides = { ...overrides };
     config = mergeConfig(config, sessionOverrides);
+    const models = await discoverModels();
+    const requestedTransport = sessionOverrides.transcriptionModel || sessionOverrides.realtimeModel || config.realtimeModel || config.transcriptionModel;
+    const transportModel = chooseTransportModel(models, requestedTransport);
+    const availableTranslations = models.translation || [];
+    const translationModel = sessionOverrides.translationModel || config.translationModel || availableTranslations[0]?.id;
+    if (!translationModel) throw new Error('current gateway has no chat translation model');
+    const selectedTranslation = availableTranslations.find((model) => model.id === translationModel);
+    if (!selectedTranslation) throw new Error('selected translation model is not available for chat translation');
+    config = mergeConfig(config, {
+      transcriptionModel: transportModel.id,
+      realtimeModel: transportModel.id,
+      translationModel: translationModel || models.translation?.[0]?.id || ''
+    });
     const generation = ++sessionGeneration;
     stopping = false;
     active = true;
+    realtimeUnavailable = false;
+    audioDropReported = false;
     publish(event('status', { level: 'info', message: 'starting capture' }));
     try {
-      helper = startHelper(config, {
-        audio(audio) {
-          if (generation !== sessionGeneration) return;
-          if (!sendRealtime({ type: 'input_audio_buffer.append', audio })) {
-            status('audio received before realtime connection was ready', 'error');
-          }
-        },
-        status(message) {
-          publish(event('status', { level: 'info', message }));
-        },
-        error(message) {
-          status(message, 'error');
-        },
-        exit(code) {
-          if (generation === sessionGeneration && active && !stopping) {
-            status(`native helper exited (${code ?? 'unknown'})`, 'error');
-            void stopSession();
-          }
-        }
-      });
-    } catch (error) {
-      active = false;
-      status(`native helper failed: ${error.message}`, 'error');
-      throw error;
-    }
-    try {
-      await connectRealtime(generation);
-      if (generation !== sessionGeneration || !active) throw new Error('capture session was stopped during startup');
-      await helper?.send({
+      const currentHelper = await ensureHelper();
+      if (!await currentHelper.send({
         command: 'start',
         sampleRate: 24000,
         channels: 1,
         sourceLanguage: config.sourceLanguage,
         targetLanguage: config.targetLanguage
-      });
-      status('capture started');
+      })) throw new Error('native helper did not accept start');
     } catch (error) {
-      status(`realtime connection failed: ${error.message}`, 'error');
       await stopSession();
       throw error;
+    }
+    try {
+      await connectRealtime(generation);
+      if (generation !== sessionGeneration || !active) throw new Error('capture session was stopped during startup');
+      status('capture started');
+      return { realtimeConnected: true };
+    } catch (error) {
+      realtimeUnavailable = true;
+      if (realtime) {
+        try { realtime.close(1000, 'connection failed'); } catch {}
+        realtime = null;
+      }
+      const message = `realtime connection failed: ${error.message}`;
+      status(message, 'error');
+      return { realtimeConnected: false, error: message };
     }
   }
 
@@ -302,6 +379,9 @@ export function createService(initialOptions = {}) {
     stopping = true;
     active = false;
     sessionGeneration += 1;
+    helperGeneration += 1;
+    realtimeUnavailable = false;
+    audioDropReported = false;
     const currentRealtime = realtime;
     const currentHelper = helper;
     realtime = null;
@@ -311,6 +391,7 @@ export function createService(initialOptions = {}) {
         try { currentRealtime.close(1000, 'stopped'); } catch {}
       }
       if (currentHelper) await currentHelper.stop(config.helperStopTimeoutMs);
+      helper = null;
       for (const controller of translationControllers) controller.abort();
       await Promise.allSettled([...translationTasks]);
       publish(event('status', { level: 'info', message: 'capture stopped' }));
@@ -358,13 +439,17 @@ export function createService(initialOptions = {}) {
       } catch (error) { return json({ error: error.message }, 400); }
     }
     if (url.pathname === '/models' && request.method === 'GET') {
-      try { return json(await listModels(config)); } catch (error) { return json({ error: error.message, models: [], transcription: [], chat: [] }, 502); }
+      try { return json(await discoverModels()); } catch (error) { return json({ error: error.message, models: [], transcription: [], realtime: [], audioTranscription: [], chat: [] }, 502); }
+    }
+    if (url.pathname.startsWith('/overlay/') && request.method === 'POST') {
+      const action = url.pathname.slice('/overlay/'.length);
+      try { return json(await overlayAction(action)); } catch (error) { return json({ error: error.message }, 502); }
     }
     if (url.pathname === '/start' && request.method === 'POST') {
       try {
         const body = await readJson(request);
-        await startSession(body);
-        return json({ ok: true, running: true, config: publicConfig(config) });
+        const result = await startSession(body);
+        return json({ ok: true, running: true, ...result, config: publicConfig(config) });
       } catch (error) { return json({ error: error.message, running: active }, active ? 409 : 502); }
     }
     if (url.pathname === '/stop' && request.method === 'POST') {
@@ -423,6 +508,8 @@ export function createService(initialOptions = {}) {
     close,
     startSession,
     stopSession,
+    overlayAction,
+    discoverModels,
     get config() { return publicConfig(config); },
     get running() { return active; }
   };

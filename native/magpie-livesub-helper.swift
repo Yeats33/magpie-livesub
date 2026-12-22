@@ -339,6 +339,15 @@ private final class SubtitlePanel: NSPanel, NSWindowDelegate {
     func windowWillClose(_ notification: Notification) {
         onClosed?()
     }
+
+    func show() {
+        if isMiniaturized { deminiaturize(nil) }
+        orderFrontRegardless()
+    }
+
+    func hide() {
+        orderOut(nil)
+    }
 }
 
 private final class CaptureController: NSObject, SCStreamOutput, SCStreamDelegate {
@@ -386,7 +395,7 @@ private final class CaptureController: NSObject, SCStreamOutput, SCStreamDelegat
                 try await newStream.startCapture()
                 outputSink.send(["type": "ready", "sampleRate": 24_000, "channels": 1])
                 outputSink.status("running", ["screenRecording": "granted", "systemAudio": "granted"])
-                panel.orderFrontRegardless()
+                panel.show()
             } catch {
                 self.stream = nil
                 outputSink.error("ScreenCaptureKit could not start system audio capture: \(error.localizedDescription)", code: "capture_start_failed")
@@ -454,8 +463,8 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
         let newPanel = SubtitlePanel()
         newPanel.onClosed = { [weak self] in
             guard let self, !self.shuttingDown else { return }
-            self.shuttingDown = true
-            self.capture.stop(exitAfterStop: true)
+            outputSink.status("closed")
+            self.panel?.hide()
         }
         newPanel.onHidden = { outputSink.status("hidden") }
         panel = newPanel
@@ -481,11 +490,14 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
         case "stop":
             capture.stop()
         case "show":
-            panel?.orderFrontRegardless()
+            panel?.show()
             outputSink.status("visible")
         case "hide":
-            panel?.miniaturize(nil)
+            panel?.hide()
             outputSink.status("hidden")
+        case "close":
+            panel?.close()
+            outputSink.status("closed")
         default:
             outputSink.error("Unknown command \(command)", code: "unknown_command")
         }

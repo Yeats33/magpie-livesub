@@ -24,7 +24,7 @@ The complete local plugin path contains the following parts.
 
 The default path does not download local ASR or translation models. It does not require an upstream API key to be entered into this repository. Remote credentials come from the existing local Magpie gateway configuration. A service still needs usable credentials wherever that gateway requires them.
 
-The first release uses **real-time ASR plus chat translation**. The current gateway real-time translation endpoint is not assumed to be available, so an endpoint that emits both streams is not a startup prerequisite. The selected local gateway must still expose a compatible WebSocket realtime transport model, currently `openai/gpt-realtime`. A batch `/v1/audio/transcriptions` endpoint cannot replace that WebSocket session.
+The plugin uses **real-time ASR plus chat translation**. The selected local gateway must expose at least one model whose `/v1/models?kind=all` metadata declares a realtime WebSocket endpoint. A model that only declares `/v1/audio/transcriptions` is shown as audio transcription capability and is never sent to the WebSocket transport. The page keeps the complete provider/model ID returned by the local gateway.
 
 See [the Magpie plugin guide](docs/magpie-plugin.md) for the install procedure, Swift helper build, macOS permissions, privacy details, and known limitations.
 
@@ -84,12 +84,14 @@ After changing a denied permission, fully restart Magpie and the helper. Grant p
 2. Set `MAGPIE_GATEWAY_DIR` and `LIVESUB_CONFIG_DIR` to the local gateway directory.
 3. Enable the package through the Magpie plugin loader.
 4. Open the Magpie LiveSub configuration page and choose the source language, target language, ASR model, and translation model.
-5. Press **Start** in the page. The plugin starts the native helper and remote realtime ASR session, then places the floating caption window over the video.
-6. Press **Stop** in the page. The plugin stops the helper and remote session before Magpie unloads the plugin.
+5. Press **Pop up** when you want to show the native caption window. This action starts the helper if needed and works before model discovery or realtime connection.
+6. Press **Start** in the page. The plugin starts audio capture and attempts the selected realtime WebSocket session. If the connection fails, the helper window remains available and the page keeps the error visible.
+7. Use **Hide** to hide the window while keeping the helper alive. Use **Close** to close the window. Both actions are idempotent, and **Pop up** can show it again.
+8. Press **Stop** in the page. The plugin stops audio capture, realtime forwarding, and the helper process while keeping the page service available.
 
-Before pressing **Start**, confirm that the local gateway's model list contains a compatible realtime transport model. If the gateway returns `404` for `openai/gpt-realtime`, enable a compatible local provider or choose the transport model supported by that gateway. Do not treat a successful `/v1/audio/transcriptions` request as proof that the realtime WebSocket path is available.
+Before pressing **Start**, confirm that the local gateway's model list contains a compatible realtime transport model. The plugin discovers full model IDs and uses `native_endpoints` or `supported_endpoint_types` to distinguish realtime WebSocket, audio transcription, and chat translation. If no realtime WebSocket model exists, the page says so and Start returns a clear error. A successful `/v1/audio/transcriptions` request does not prove that the realtime WebSocket path is available.
 
-The model directory is filtered before it reaches the page. The transcription selector receives only models classified as transcription, audio, speech, ASR, realtime, or Whisper models. The translation selector receives chat/text models. Embedding, image, reranking, moderation, and other non-caption models are removed by the local service, so the page does not load the complete raw `/v1/models?kind=all` response into the browser.
+The model directory is filtered before it reaches the page. The transcription selector receives models with declared realtime or audio transcription endpoints. The translation selector receives chat/text models. Embedding, image, reranking, moderation, and other non-caption models are removed by the local service, while the displayed IDs retain their provider prefixes.
 
 Stop is idempotent. Repeating the stop action must not terminate an already closed helper a second time or create another remote session. A disconnected configuration page must also stop further audio forwarding.
 
@@ -130,7 +132,7 @@ The plugin does not upload audio to this repository and does not send API keys t
 - The Swift helper is included in `native/`, but it must be compiled on macOS 13 or newer. Linux CI cannot link AppKit or ScreenCaptureKit.
 - The GitHub package does not ship a compiled helper because the helper links macOS frameworks. Run `./native/build.sh` on the target Mac before starting a real capture session.
 - The current gateway real-time translation endpoint is not assumed to work. The first release uses real-time ASR plus chat translation.
-- The realtime start path requires the local gateway to expose the configured WebSocket transport model. A gateway that only exposes `/v1/audio/transcriptions` cannot run this streaming implementation without an additional adapter.
+- The realtime start path requires the local gateway to expose a discovered WebSocket transport model. A gateway that only exposes `/v1/audio/transcriptions` cannot run this streaming implementation without an additional adapter. The native overlay remains usable through Pop up, Hide, and Close in that case.
 - Remote service latency, rate limits, costs, and regional availability come from the local gateway configuration.
 - ScreenCaptureKit capture depends on the macOS version and granted permissions.
 - A provider outage can leave the transcript visible while translation updates stop.
@@ -153,7 +155,7 @@ magpie plugin add github:Yeats33/magpie-livesub#<previous-tag-or-commit>
 
 ## Offline tests
 
-Tests are dependency-free contract tests. They do not connect to a network, load a provider SDK, or start a Swift helper. They cover model classification, local deployment configuration, NDJSON field boundaries, idempotent stop, and service URL validation.
+Tests are dependency-free contract tests. They do not connect to a network, load a provider SDK, or start a Swift helper. They cover endpoint-based model classification, local deployment configuration, NDJSON field boundaries, overlay lifecycle during transport failure, idempotent Start/Stop and overlay actions, and service URL validation.
 
 ```bash
 node --test tests/*.test.mjs

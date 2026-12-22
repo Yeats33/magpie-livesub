@@ -14,6 +14,10 @@ const elements = {
   refresh: $("refresh-models"),
   start: $("start-button"),
   stop: $("stop-button"),
+  overlayShow: $("overlay-show"),
+  overlayHide: $("overlay-hide"),
+  overlayClose: $("overlay-close"),
+  overlayHelp: $("overlay-help"),
   sourceLanguage: $("source-language"),
   targetLanguage: $("target-language"),
   transcriptionModel: $("transcription-model"),
@@ -43,6 +47,7 @@ const state = {
   error: "",
   audio: false,
   lastEventAt: 0,
+  overlayBusy: false,
 };
 
 function setText(element, text, empty = false) {
@@ -80,6 +85,9 @@ function updateControls() {
   elements.targetLanguage.disabled = locked;
   elements.transcriptionModel.disabled = locked;
   elements.translationModel.disabled = locked || !state.modelsLoaded;
+  elements.overlayShow.disabled = state.overlayBusy;
+  elements.overlayHide.disabled = state.overlayBusy;
+  elements.overlayClose.disabled = state.overlayBusy;
 }
 
 function clearMonitor() {
@@ -241,6 +249,8 @@ function flattenModelGroup(payload, keys, predicate) {
 function flattenTranscriptionModels(payload) {
   return flattenModelGroup(payload, ["transcription", "audio", "asr", "models", "data"], (item, identity) => {
     if (item && typeof item === "object" && item.kind === "chat/text") return false;
+    if (item && typeof item === "object" && (item.supportsRealtime === true || item.supportsAudioTranscription === true)) return true;
+    if (item && typeof item === "object" && Array.isArray(item.endpointTypes) && item.endpointTypes.length) return false;
     return /transcrib|realtime|whisper|audio|speech|asr/.test(identity);
   });
 }
@@ -307,7 +317,11 @@ async function loadModels() {
       return;
     }
     state.modelsLoaded = true;
-    elements.modelHelp.textContent = `${transcriptionModels.filter((model) => model.ready).length} 个可用转写模型，${translationModels.filter((model) => model.ready).length} 个可用翻译模型 · ${transcriptionModels.length} transcription, ${translationModels.length} translation models listed locally`;
+    const realtimeModels = Array.isArray(payload?.realtime) ? payload.realtime : transcriptionModels.filter((model) => model.supportsRealtime);
+    elements.modelHelp.textContent = realtimeModels.length
+      ? `${realtimeModels.length} 个 realtime WebSocket 模型，${translationModels.filter((model) => model.ready).length} 个可用翻译模型 · ${realtimeModels.length} realtime WebSocket, ${translationModels.length} translation models listed locally`
+      : "当前网关没有 realtime WebSocket 模型，不能开始实时采集 · The current gateway has no realtime WebSocket model, so capture cannot start.";
+    elements.modelHelp.classList.toggle("error", !realtimeModels.length);
     try {
       applyConfig(await requestJson(ENDPOINTS.config));
     } catch {
@@ -491,9 +505,10 @@ async function startSession() {
   setStatus("starting", "正在启动", "Starting");
   updateControls();
   try {
-    await requestJson(ENDPOINTS.start, { method: "POST", headers: jsonHeaders(), body: payload() });
+    const result = await requestJson(ENDPOINTS.start, { method: "POST", headers: jsonHeaders(), body: payload() });
     state.running = true;
     setStatus("running", "运行中", "Running");
+    if (result?.error) showError(result.error);
     updateControls();
     connectEvents();
   } catch (error) {
@@ -502,6 +517,26 @@ async function startSession() {
     updateControls();
   } finally {
     state.busy = false;
+    updateControls();
+  }
+}
+
+async function overlayAction(action) {
+  if (state.overlayBusy) return;
+  state.overlayBusy = true;
+  updateControls();
+  try {
+    await requestJson(`/overlay/${action}`, { method: "POST", headers: jsonHeaders(), body: "{}" });
+    elements.overlayHelp.textContent = action === "show"
+      ? "悬浮窗已显示。 · Overlay shown."
+      : action === "hide"
+        ? "悬浮窗已隐藏。 · Overlay hidden."
+        : "悬浮窗已关闭，可再次点击 Pop up。 · Overlay closed. You can click Pop up again.";
+  } catch (error) {
+    showError(error.message);
+    elements.overlayHelp.textContent = `悬浮窗操作失败 · Overlay action failed: ${error.message}`;
+  } finally {
+    state.overlayBusy = false;
     updateControls();
   }
 }
@@ -535,6 +570,9 @@ async function refreshModels() {
 
 elements.form.addEventListener("submit", (event) => { event.preventDefault(); void startSession(); });
 elements.stop.addEventListener("click", () => { void stopSession(); });
+elements.overlayShow.addEventListener("click", () => { void overlayAction("show"); });
+elements.overlayHide.addEventListener("click", () => { void overlayAction("hide"); });
+elements.overlayClose.addEventListener("click", () => { void overlayAction("close"); });
 elements.refresh.addEventListener("click", () => { void refreshModels(); });
 elements.copyLocalLink.addEventListener("click", () => { void copyLocalLink(); });
 elements.openLocalLink.addEventListener("click", openLocalLink);

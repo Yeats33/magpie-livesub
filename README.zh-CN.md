@@ -24,7 +24,7 @@
 
 默认路径不会下载本地 ASR 或翻译模型，也不要求在本仓库填写上游 API key。远程凭据由本机 Magpie 网关现有配置提供。网关实际调用某个服务时，仍然需要该服务所需的可用凭据。
 
-首版使用 **实时 ASR + chat translation**。当前网关的实时翻译 endpoint 未假定可用，因此不能把同时输出两路结果的实时翻译 endpoint 当作启动前提。插件连接 Magpie 实时网关时使用已验证的 `openai/gpt-realtime` WebSocket 传输模型，页面选择的 `gpt-live-transcribe` 或 `gpt-realtime-whisper` 会在会话更新中作为独立的 ASR 模型发送。网关只有 `/v1/audio/transcriptions` 分段上传接口时，不能直接替代这条实时 WebSocket 会话。
+插件使用 **实时 ASR + chat translation**。本机网关必须在 `/v1/models?kind=all` 的模型元数据中声明至少一个 realtime WebSocket endpoint。只有 `/v1/audio/transcriptions` 的模型会显示为分段音频能力，绝不会被发送到 WebSocket transport。页面保留网关返回的完整 provider/model ID。
 
 安装步骤、Swift helper 构建、macOS 权限、隐私和已知限制见 [Magpie 插件说明](docs/magpie-plugin.md)。
 
@@ -83,14 +83,16 @@ Magpie 会加载包的 `index.mjs` 入口，并让 Bun 服务监听 `127.0.0.1:3
 1. 启动本机 Magpie。
 2. 把 `MAGPIE_GATEWAY_DIR` 和 `LIVESUB_CONFIG_DIR` 设置为本机网关目录。
 3. 打开 Magpie LiveSub 配置页，选择源语言、目标语言、ASR 模型和翻译模型。
-4. 在页面中点击 **开始**。插件会启动原生 helper 和远程实时 ASR 会话，并把悬浮字幕窗放到视频上方。
-5. 在页面中点击 **停止**。插件会先停止 helper 和远程会话，再由 Magpie 卸载插件。
+4. 需要显示原生字幕窗时点击 **显示悬浮窗 / Pop up**。这个操作会在需要时启动 helper，可以早于模型发现或 realtime 连接执行。
+5. 点击 **开始 / Start**。插件会启动音频采集并尝试所选 realtime WebSocket。连接失败时 helper 悬浮窗仍然保留，页面会保留错误状态。
+6. 使用 **隐藏悬浮窗 / Hide** 隐藏窗口，使用 **关闭悬浮窗 / Close** 关闭窗口。两个操作都支持重复执行，之后仍可再次 Pop up。
+7. 点击 **停止 / Stop**。插件会停止音频采集、realtime 转发和 helper 进程，页面服务继续可用。
 
-点击 **开始** 前，先确认本机网关的模型列表包含可用的实时 WebSocket 传输模型。如果网关对 `openai/gpt-realtime` 返回 `404`，请启用兼容的本机 provider，或把传输模型改为该网关实际提供的模型。`/v1/audio/transcriptions` 请求成功，不能证明实时 WebSocket 链路可用。
+点击 **开始** 前，先确认本机网关的模型列表包含可用的 realtime WebSocket 传输模型。插件从 `native_endpoints` 或 `supported_endpoint_types` 动态区分 realtime WebSocket、audio transcription 和 chat translation，并使用网关返回的完整模型 ID。如果当前网关没有 realtime WebSocket 模型，页面会明确提示，Start 也会返回清晰错误。`/v1/audio/transcriptions` 请求成功，不能证明 realtime WebSocket 链路可用。
 
-模型目录会先在本地服务端过滤，再交给页面。转写下拉框只显示被识别为 transcription、audio、speech、ASR、realtime 或 Whisper 的模型。翻译下拉框只显示 chat/text 模型。embedding、image、rerank、moderation 等与字幕无关的模型会被排除，页面不会直接加载完整的 `/v1/models?kind=all` 原始响应。
+模型目录会先在本地服务端过滤，再交给页面。转写下拉框只显示声明 realtime 或 audio transcription endpoint 的模型。翻译下拉框只显示 chat/text 模型。embedding、image、rerank、moderation 等与字幕无关的模型会被排除，页面显示的 ID 保留 provider 前缀。
 
-停止操作必须幂等。重复点击停止不能再次结束已经关闭的 helper，也不能创建新的远程会话。配置页断开后，服务也应停止继续转发音频。
+停止操作以及 Pop up、Hide、Close 都必须幂等。重复点击不能再次结束已经关闭的 helper，也不能创建新的远程会话。配置页断开后，服务也应停止继续转发音频。
 
 ## 模型选择
 
@@ -129,7 +131,7 @@ npm start
 - Swift helper 已包含在 `native/` 中，但必须在 macOS 13 或更新版本上编译。Linux CI 无法链接 AppKit 或 ScreenCaptureKit。
 - GitHub 包不附带预编译 helper，因为 helper 依赖 macOS 系统框架。要在目标 Mac 上先执行 `./native/build.sh`，再进行真实采集。
 - 当前网关实时翻译 endpoint 未假定可用，首版路线是实时 ASR 加 chat translation。
-- 实时启动路径要求本机网关实际提供配置中的 WebSocket 传输模型。只有 `/v1/audio/transcriptions` 分段上传接口的网关，需要额外适配器才能运行这条流式实现。
+- 实时启动路径要求本机网关动态发现 WebSocket realtime 模型。只有 `/v1/audio/transcriptions` 分段上传接口的网关，需要额外适配器才能运行这条流式实现，但原生悬浮窗仍可用 Pop up、Hide、Close 管理。
 - 远程服务的延迟、限流、费用和区域可用性由本机网关配置的服务决定。
 - ScreenCaptureKit 采集受 macOS 版本和系统权限影响。
 - 服务商故障可能导致原文仍然显示，但译文停止更新。
@@ -152,7 +154,7 @@ magpie plugin add github:Yeats33/magpie-livesub#<previous-tag-or-commit>
 
 ## 离线测试
 
-测试是无依赖的 contract tests。它们不连接网络，不加载服务商 SDK，也不启动 Swift helper。覆盖模型分类、本机部署配置、NDJSON 字段边界、停止幂等和服务 URL 校验。
+测试是无依赖的 contract tests。它们不连接网络，不加载服务商 SDK，也不启动 Swift helper。覆盖 endpoint 能力分类、本机部署配置、NDJSON 字段边界、realtime 失败时悬浮窗生命周期、Start/Stop 与悬浮窗操作幂等和服务 URL 校验。
 
 ```bash
 node --test tests/*.test.mjs

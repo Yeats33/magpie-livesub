@@ -43,6 +43,38 @@ function modelKind(model) {
   return 'chat/text';
 }
 
+function collectEndpointStrings(value, output = []) {
+  if (typeof value === 'string') output.push(value.toLowerCase());
+  else if (Array.isArray(value)) value.forEach((item) => collectEndpointStrings(item, output));
+  else if (value && typeof value === 'object') {
+    Object.entries(value).forEach(([key, item]) => {
+      output.push(key.toLowerCase());
+      collectEndpointStrings(item, output);
+    });
+  }
+  return output;
+}
+
+function endpointCapabilities(model) {
+  const values = [
+    ...collectEndpointStrings(model?.native_endpoints),
+    ...collectEndpointStrings(model?.nativeEndpoints),
+    ...collectEndpointStrings(model?.supported_endpoint_types),
+    ...collectEndpointStrings(model?.supportedEndpointTypes)
+  ];
+  const endpointText = values.join(' ');
+  const supportsAudioTranscription = /audio[\s_/-]*transcription|audio[\s_/-]*transcriptions|speech[\s_/-]*to[\s_/-]*text|transcription/.test(endpointText);
+  const realtimeValues = values.filter((value) => /realtime/.test(value) && !/audio[\s_/-]*transcription/.test(value));
+  const supportsRealtime = realtimeValues.length > 0 || (values.some((value) => /websocket|web[-_ ]?socket|\bws\b/.test(value)) && values.some((value) => /realtime/.test(value)));
+  const supportsChatTranslation = /chat|completion|translation|text[\s_/-]*(?:generation|completion)/.test(endpointText);
+  return {
+    endpointTypes: [...new Set(values)],
+    supportsRealtime,
+    supportsAudioTranscription,
+    supportsChatTranslation
+  };
+}
+
 export async function listModels(config) {
   const response = await gatewayFetch(config, config.modelsPath);
   if (!response.ok) throw new Error(`Magpie model request failed (${response.status})`);
@@ -54,15 +86,23 @@ export async function listModels(config) {
       return typeof id === 'string' && id.trim() ? { ...(typeof model === 'object' ? model : {}), id: id.trim() } : null;
     })
     .filter(Boolean)
-    .map((model) => ({ ...model, kind: modelKind(model) }));
+    .map((model) => {
+      const capabilities = endpointCapabilities(model);
+      const kind = capabilities.supportsRealtime || capabilities.supportsAudioTranscription
+        ? 'transcription'
+        : modelKind(model);
+      return { ...model, kind, ...capabilities };
+    });
   const visibleModels = models.filter((model) => model.kind === 'transcription' || model.kind === 'chat/text');
   return {
     models: visibleModels,
     transcription: visibleModels.filter((model) => model.kind === 'transcription'),
+    realtime: visibleModels.filter((model) => model.supportsRealtime),
+    audioTranscription: visibleModels.filter((model) => model.supportsAudioTranscription),
     chat: visibleModels.filter((model) => model.kind === 'chat/text'),
     text: visibleModels.filter((model) => model.kind === 'chat/text'),
     chatText: visibleModels.filter((model) => model.kind === 'chat/text'),
-    translation: visibleModels.filter((model) => model.kind === 'chat/text')
+    translation: visibleModels.filter((model) => model.kind === 'chat/text' && (model.supportsChatTranslation || !model.endpointTypes.length))
   };
 }
 
